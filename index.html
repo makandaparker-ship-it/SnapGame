@@ -1,0 +1,58 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Snap Game Arena</title>
+<style>body{margin:0;background:radial-gradient(ellipse at 50% 0,#7a0f2e,#06231c 65%) #06231c;color:#fff;font:16px/1.5 system-ui;min-height:100vh}
+main{max-width:30rem;margin:auto;padding:1rem}h1,h2{color:#ffd25a;text-align:center}
+input,button{box-sizing:border-box;width:100%;padding:.8rem;margin:.3rem 0;font:inherit;border-radius:8px;border:1px solid #4dffb0}
+button{background:linear-gradient(90deg,#4dffb0,#ffd25a);font-weight:700;color:#06231c}
+article{border:2px solid #ffd25a;border-radius:10px;padding:.6rem;margin:.6rem 0}img{max-width:100%}label input{width:auto}</style></head><body><main>
+<h1>🎄 Snap Game Arena</h1>
+<p>500 $ à la photo la plus stylée. Entrée 10 $. Clôture le 15 janvier 2027 à 23h, résultats le 20. Réservé aux 18 ans et plus, une photo originale par joueur, sans IA ni mise en danger, avec l’accord des personnes visibles. La photo gagnante est choisie par l’organisateur selon ces critères : style 40 %, originalité 40 %, qualité 20 %. L’organisateur et ses proches ne participent pas. Sous 60 joueurs validés : remboursement intégral.</p>
+<p id="msg" role="status"></p>
+<section id="auth"><h2>Compte</h2><input id="mail" type="email" placeholder="E-mail"><input id="pass" type="password" placeholder="Mot de passe (6 caractères min.)"><button id="signup">Créer mon compte</button><button id="login">Me connecter</button></section>
+<section id="play" hidden><h2>Participer</h2><div id="state"></div>
+<form id="form"><p id="pay"></p><input id="pseudo" placeholder="Pseudo" required minlength="2" maxlength="14"><input id="tel" type="tel" placeholder="Numéro mobile money" required><input id="ref" placeholder="Référence de la transaction" required><input id="photo" type="file" accept="image/jpeg,image/png,image/webp" required><label><input type="checkbox" required> J’ai 18 ans ou plus et j’accepte les règles.</label><button>Envoyer</button></form></section>
+<section id="admin" hidden><h2>Admin</h2><input id="payinfo" placeholder="Instructions de paiement"><label><input type="checkbox" id="open"> Inscriptions ouvertes</label><button id="save">Enregistrer</button><div id="list"></div></section>
+<button id="out" hidden>Me déconnecter</button>
+<h2>Galerie et classement</h2><div id="gallery"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// À REMPLIR avec les deux valeurs de ton projet Supabase (clé publique "anon" uniquement)
+const URL_="https://caxnjdcxxruljpxtdgaf.supabase.co", KEY="sb_publishable_8LKqqUk3p86uWmb9qplGsw_pHhnXhtw";
+const $=id=>document.getElementById(id), say=t=>$("msg").textContent=t;
+let db;
+const el=(t,x,p)=>{const e=document.createElement(t);e.textContent=x;p.append(e);return e};
+async function img(path,p){const{data}=await db.storage.from("photos").createSignedUrl(path,3600);if(data){const i=el("img","",p);i.src=data.signedUrl;i.alt="Photo"}}
+async function load(){
+ const{data:{user}}=await db.auth.getUser();
+ $("auth").hidden=!!user;$("play").hidden=$("out").hidden=!user;$("admin").hidden=true;
+ const g=await db.rpc("galerie");$("gallery").textContent="";
+ for(const x of g.data||[]){const a=el("article",x.pseudo+(x.score==null?"":" : "+x.score+" pts"),$("gallery"));await img(x.photo,a)}
+ if(!user)return;
+ const s=(await db.from("settings").select().single()).data;
+ const mine=(await db.from("entries").select().eq("user_id",user.id).maybeSingle()).data;
+ $("form").hidden=!!mine||!s.ouvert;
+ $("pay").textContent=s.paiement;
+ $("state").textContent=mine?"Ta participation : "+mine.statut:s.ouvert?"":"Les inscriptions ne sont pas encore ouvertes. Ne paie rien.";
+ if(!(await db.rpc("is_admin")).data)return;
+ $("admin").hidden=false;$("payinfo").value=s.paiement;$("open").checked=s.ouvert;$("list").textContent="";
+ for(const x of (await db.from("entries").select().order("cree")).data||[]){
+  const a=el("article",`${x.pseudo} | ${x.telephone} | réf. ${x.reference} | ${x.statut}`,$("list"));await img(x.photo,a);
+  const n=el("input","",a);n.type="number";n.min=0;n.max=100;n.value=x.score??"";n.placeholder="Note /100";
+  for(const[t,v]of[["Valider / noter","valide"],["Refuser","refuse"]])el("button",t,a).onclick=async()=>{const{error}=await db.from("entries").update({statut:v,score:n.value===""?null:+n.value}).eq("user_id",x.user_id);say(error?error.message:"Enregistré");load()}}
+}
+if(URL_.startsWith("COLLE"))say("Site pas encore branché à la base de données.");else{
+ db=supabase.createClient(URL_,KEY);
+ const creds=()=>({email:$("mail").value,password:$("pass").value});
+ $("signup").onclick=async()=>{const{error}=await db.auth.signUp(creds());say(error?error.message:"Compte créé");load()};
+ $("login").onclick=async()=>{const{error}=await db.auth.signInWithPassword(creds());say(error?error.message:"Connecté");load()};
+ $("out").onclick=async()=>{await db.auth.signOut();load()};
+ $("save").onclick=async()=>{const{error}=await db.from("settings").update({paiement:$("payinfo").value,ouvert:$("open").checked}).eq("id",1);say(error?error.message:"Enregistré");load()};
+ $("form").onsubmit=async e=>{e.preventDefault();say("Envoi…");
+  const{data:{user}}=await db.auth.getUser(),f=$("photo").files[0],path=user.id+"/"+Date.now();
+  let r=await db.storage.from("photos").upload(path,f);
+  if(!r.error)r=await db.from("entries").insert({pseudo:$("pseudo").value,telephone:$("tel").value,reference:$("ref").value.trim(),photo:path});
+  say(r.error?"Échec : "+r.error.message:"Reçu. Paiement en cours de vérification.");load()};
+ load();
+}
+</script></body></html>
